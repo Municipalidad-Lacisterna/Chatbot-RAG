@@ -8,8 +8,6 @@ services:
     image: cisternin-bot:latest
     container_name: cisternin-app
     env_file: .env
-    environment:
-      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
     ports:
       - "${APP_PORT:-8000}:8000"
     volumes:
@@ -18,37 +16,6 @@ services:
       - cisternin_data:/app/data
       - cisternin_hf_cache:/app/.hf_cache
     restart: unless-stopped
-    depends_on:
-      ollama-init:
-        condition: service_completed_successfully
-        required: false
-    networks:
-      - cisternin-net
-
-  # Motor LLM Local (Ollama)
-  ollama:
-    image: ollama/ollama:latest
-    container_name: cisternin-ollama
-    profiles: ["gpu", "cpu"]
-    volumes:
-      - cisternin_ollama_models:/root/.ollama
-    restart: unless-stopped
-    networks:
-      - cisternin-net
-
-  # Inicializador que descarga el modelo
-  ollama-init:
-    image: curlimages/curl:latest
-    container_name: cisternin-ollama-init
-    profiles: ["gpu", "cpu"]
-    env_file: .env
-    environment:
-      OLLAMA_HOST: http://ollama:11434
-    volumes:
-      - ./docker/ollama-init.sh:/ollama-init.sh
-    entrypoint: ["/bin/sh", "/ollama-init.sh"]
-    depends_on:
-      - ollama
     networks:
       - cisternin-net
 
@@ -112,10 +79,8 @@ volumes:
   cisternin_data_persist:
   cisternin_data:
   cisternin_hf_cache:
-  cisternin_ollama_models:
   cisternin_caddy_data:
   cisternin_caddy_config:
 
 networks:
   cisternin-net:
-
