@@ -9,7 +9,8 @@ langchain-google-genai
 chromadb
 sentence-transformers
 pymupdf
-pymupdf4llm
+pymupdf4llm>=2.1
+rapidocr>=3.9.1
 
 # --- API / Servidor ---
 fastapi

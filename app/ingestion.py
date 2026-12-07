@@ -178,19 +178,18 @@ def _indexar_texto(md_text: str, fuente: str) -> int:
         print(f"[ingesta] No se extrajo texto de {fuente}")
         return 0
 
-    # 3. Eliminar chunks previos del mismo documento (rebuild)
+    # Obtener los chunks previos para retirarlos después de insertar el texto nuevo.
     collection = get_collection()
     existing = collection.get(where={"source": fuente})
-    if existing and existing.get("ids"):
-        collection.delete(ids=existing["ids"])
-        print(f"[ingesta]   - eliminados {len(existing['ids'])} chunks previos")
-
     # 4. Insertar con IDs únicos y metadatos por trozo
     ids = [str(uuid.uuid4()) for _ in chunks]
     metadatas = [
         {"source": fuente, "chunk_index": i} for i in range(len(chunks))
     ]
     collection.add(documents=chunks, metadatas=metadatas, ids=ids)
+    if existing and existing.get("ids"):
+        collection.delete(ids=existing["ids"])
+        print(f"[ingesta]   - eliminados {len(existing['ids'])} chunks previos")
 
     print(f"[ingesta] [OK] {fuente}: {len(chunks)} chunks indexados")
     return len(chunks)
@@ -301,20 +300,6 @@ def ingest_all():
             categoria = "" if rel == "." else rel
             fuente = f"{categoria}/{f}" if categoria else f
 
-            # Idempotencia: si ya hay chunks de este MISMO source en la base,
-            # los borramos primero para no duplicar en corridas repetidas
-            # (p. ej. el flujo diario de gdown_sync.sh re-descarga los archivos
-            # y vuelve a llamar a ingest_all). Así cada archivo queda indexado
-            # EXACTAMENTE una vez.
-            try:
-                col = get_collection()
-                previos = col.get(where={"source": fuente})
-                if previos and previos.get("ids"):
-                    col.delete(ids=previos["ids"])
-                    print(f"[ingesta] ↻ reindexando '{fuente}' (limpiados {len(previos['ids'])} chunks viejos)")
-            except Exception as e:
-                print(f"[ingesta] AVISO: no se pudo limpiar chunks previos de '{fuente}': {e}")
-
             try:
                 if ext == "pdf":
                     n = _indexar_archivo(ruta, fuente, "pdf")
@@ -329,7 +314,7 @@ def ingest_all():
                 # queda en ChromaDB y `data/` se mantiene como área temporal de
                 # descarga (cada corrida de gdown_sync.sh re-descarga de Drive).
                 # El chunk ya quedó etiquetado con su source, no se pierde nada.
-                if os.path.exists(ruta) and os.path.isfile(ruta):
+                if n > 0 and os.path.isfile(ruta):
                     os.remove(ruta)
                     print(f"[ingesta] [OK] archivo indexado y eliminado: {fuente}")
             except Exception as e:
@@ -392,16 +377,15 @@ def _indexar_chunks_atomicos(texto: str, fuente: str) -> int:
         # Sin encabezados ###: usar el chunking genérico
         return _indexar_texto(texto, fuente)
 
-    # Rebuild: borrar chunks previos de este source
+    # Obtener los chunks previos para retirarlos después de insertar los bloques nuevos.
     collection = get_collection()
     existing = collection.get(where={"source": fuente})
-    if existing and existing.get("ids"):
-        collection.delete(ids=existing["ids"])
-        print(f"[ingesta]   - eliminados {len(existing['ids'])} chunks previos")
-
     ids = [str(uuid.uuid4()) for _ in bloques]
     metadatas = [{"source": fuente, "chunk_index": i} for i in range(len(bloques))]
     collection.add(documents=bloques, metadatas=metadatas, ids=ids)
+    if existing and existing.get("ids"):
+        collection.delete(ids=existing["ids"])
+        print(f"[ingesta]   - eliminados {len(existing['ids'])} chunks previos")
 
     print(f"[ingesta] [OK] {fuente}: {len(bloques)} trámites (chunks atómicos) indexados")
     return len(bloques)

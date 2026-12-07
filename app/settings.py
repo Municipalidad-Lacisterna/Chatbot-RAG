@@ -6,6 +6,7 @@ por defecto sensatos para el prototipo. Mantener aquí todos los parámetros
 de configuración evita dispersarlos por el resto de los módulos.
 """
 import os
+import re
 from dotenv import load_dotenv
 
 # Directorio raíz del proyecto (una subida desde app/)
@@ -106,12 +107,12 @@ AGENTE_HORA_INICIO = os.getenv("AGENTE_HORA_INICIO", "09:00")  # 24h local
 AGENTE_HORA_FIN = os.getenv("AGENTE_HORA_FIN", "17:00")  # 24h local
 
 # Claves de acceso a los paneles (Jerarquía de 3 niveles)
-# Nivel 1: Super Administrador Supremo (/admin)
+# Nivel 1: Super Administrador Supremo (/admin-chat)
 ADMIN_PANEL_CLAVE = _read_secret("ADMIN_PANEL_CLAVE", _read_secret("AGENTE_PANEL_CLAVE", "SuperSecretoCisterna2026"))
 AGENTE_PANEL_CLAVE = ADMIN_PANEL_CLAVE
-# Nivel 2: Administrador Municipal (/administrador)
+# Nivel 2: Administrador Municipal (/comunicaciones-chat)
 ADMINISTRADOR_PASSWORD = _read_secret("ADMINISTRADOR_PASSWORD", "jefatura2026")
-# Nivel 3: Documentación y Reportes (/docs)
+# Nivel 3: Documentación y Reportes (/docs-chat)
 DOCS_PASSWORD = _read_secret("DOCS_PASSWORD", "docs2026")
 
 # Texto que se muestra cuando NO hay agente disponible en este momento
@@ -134,4 +135,10 @@ DATA_DIR = os.getenv("DATA_DIR", os.path.join(_BASE_DIR, "data"))
 # --- MODO PILOTO Y DERIVACIÓN A AGENTE WHATSAPP ---
 HABILITAR_DERIVACION_AGENTE = os.getenv("HABILITAR_DERIVACION_AGENTE", "True").lower() in ("true", "1", "yes")
 MODO_PILOTO_WHATSAPP = os.getenv("MODO_PILOTO_WHATSAPP", "False").lower() in ("true", "1", "yes")
-WHATSAPP_BUSINESS_URL = os.getenv("WHATSAPP_BUSINESS_URL", "https://wa.me/56912345678")
+_whatsapp_url = os.getenv("WHATSAPP_BUSINESS_URL", "").strip()
+WHATSAPP_BUSINESS_URL = (
+    _whatsapp_url
+    if re.fullmatch(r"https://wa\.me/[1-9][0-9]{7,14}", _whatsapp_url)
+    and _whatsapp_url != "https://wa.me/56912345678"
+    else ""
+)

@@ -1,6 +1,6 @@
 """
 Aprendizaje del bot a partir de las respuestas de los agentes de atención
-al vecino (auto al cerrar la conversación + revisión desde /admin).
+al vecino (auto al cerrar la conversación + revisión desde /admin-chat).
 
 Cuando un agente humano finaliza una atención por transferencia WebSocket,
 el sistema:
@@ -11,7 +11,7 @@ el sistema:
 
 A partir de entonces, el RAG puede recuperar esas respuestas aprendidas para
 futuros vecinos con preguntas similares, sin que tengan que pasar por un
-agente humano. Desde el panel /admin se puede listar, ver y "desaprender"
+agente humano. Desde el panel /admin-chat se puede listar, ver y "desaprender"
 (eliminar) cualquier aprendizaje puntual si resultó malo o desactualizado.
 
 Los IDs de los chunks aprendidos son determinísticos (`qa-{session_id}-{i}`):

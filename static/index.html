@@ -193,7 +193,7 @@
 
     fetch('/ui_config').then(r => r.json()).then(data => {
       configUI = data;
-      if (configUI.modo_piloto && configUI.horario_habil) {
+      if (configUI.modo_piloto && configUI.horario_habil && canalWhatsApp()) {
          // Inyectar un mensaje inicial automático
          setTimeout(() => {
            bubble(`¡Hola! Estamos en horario de oficina. Puedes hablar directamente con un humano en: ${configUI.whatsapp_url}`, 'bot');
@@ -237,10 +237,18 @@
       if (qrCont && qrCont.parentNode) qrCont.parentNode.removeChild(qrCont);
     }
 
+    function canalWhatsApp() {
+      return configUI.habilitar_agente !== false ? configUI.whatsapp_url : '';
+    }
+
     function derivarAWhatsApp() {
-      const url = configUI.whatsapp_url || "https://wa.me/56912345678";
-      window.open(url, '_blank');
-      bubble(`Para comunicarte directamente con nuestros funcionarios municipales, te derivamos a nuestro WhatsApp oficial:\n\n${url}\n\nHaz clic en el enlace si no se abrio automaticamente.`, 'bot');
+      const url = canalWhatsApp();
+      if (!url) {
+        bubble('No hay un canal de WhatsApp habilitado en este chat. Puedes consultar en los mesones de atención municipal.', 'bot');
+        return;
+      }
+      window.open(url, '_blank', 'noopener,noreferrer');
+      bubble(`Puedes contactar a nuestros funcionarios municipales en WhatsApp:\n\n${url}`, 'bot');
     }
 
     function sendQuickReply(item) {
@@ -250,10 +258,6 @@
 
       if (label.toLowerCase().includes('agente')) {
         bubble(label, 'user');
-        if (configUI.habilitar_agente === false) {
-          bubble("La atencion directa con agentes municipales se encuentra desactivada temporalmente.", "bot");
-          return;
-        }
         derivarAWhatsApp();
         return;
       }
@@ -369,18 +373,47 @@
       }
     }
 
+    function agregarContenido(destino, texto) {
+      const partes = /https?:\/\/[^\s<>"']+|\*([^*\n]+)\*|\n/g;
+      let siguiente = 0;
+      for (const parte of texto.matchAll(partes)) {
+        destino.append(texto.slice(siguiente, parte.index));
+        const fragmento = parte[0];
+        if (fragmento === '\n') {
+          destino.append(document.createElement('br'));
+        } else if (parte[1] !== undefined) {
+          const negrita = document.createElement('b');
+          negrita.textContent = parte[1];
+          destino.append(negrita);
+        } else {
+          let enlace = fragmento.replace(/[.,;:!?*]+$/, '');
+          for (const [abre, cierra] of [['(', ')'], ['[', ']']]) {
+            while (enlace.endsWith(cierra) && enlace.split(cierra).length > enlace.split(abre).length) {
+              enlace = enlace.slice(0, -1);
+            }
+          }
+          try {
+            const url = new URL(enlace);
+            const link = document.createElement('a');
+            link.href = url.href;
+            link.textContent = enlace;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.style.cssText = 'color: #007bff; text-decoration: underline; font-weight: bold;';
+            destino.append(link, fragmento.slice(enlace.length));
+          } catch {
+            destino.append(fragmento);
+          }
+        }
+        siguiente = parte.index + fragmento.length;
+      }
+      destino.append(texto.slice(siguiente));
+    }
+
     function bubble(texto, quien) {
       const div = document.createElement('div');
       div.className = 'msg ' + quien;
-      
-      let safeTexto = texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      safeTexto = safeTexto.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" style="color: #007bff; text-decoration: underline; font-weight: bold;">$1</a>');
-      safeTexto = safeTexto.replace(/\n/g, '<br>');
-      safeTexto = safeTexto.replace(/\*(.*?)\*/g, '<b>$1</b>');
-      
-      div.innerHTML = safeTexto;
-      
-
+      agregarContenido(div, texto);
 
       const time = document.createElement('span');
       time.className = 'hora';
@@ -391,21 +424,14 @@
       return div;
     }
 
-    // El WebSocket del agente humano no depende del modelo, así que este canal
-    // sigue disponible justo cuando el LLM falló: por eso el error ofrece
-    // transferir en vez de solo pedir que reintente.
     function mostrarFalloAlVecino() {
-      const url = configUI.whatsapp_url || "https://wa.me/56912345678";
-      bubble('Disculpa, tuve un problema para poder atenderte y no quiero ' +
-             'inventarte una respuesta. Lo mejor es que te atienda un ' +
-             `funcionario a través de nuestro WhatsApp oficial: ${url}`,
-             'bot');
-      txtTransferir = true;
-      mostrarBotonesTransferir();
+      bubble('Tuve un problema para atender tu consulta. Intenta nuevamente en unos minutos.', 'bot');
+      if (canalWhatsApp()) mostrarBotonesTransferir();
     }
 
     // Botones de transferencia ("Sí / No")
     function mostrarBotonesTransferir() {
+      if (!canalWhatsApp()) return;
       const existing = document.getElementById('transfer-buttons-container');
       if (existing) existing.remove();
 
@@ -514,7 +540,7 @@
 
     function aceptarTransferencia() {
       // Limpiar botones (si quedaron)
-      conectarConAgente();
+      derivarAWhatsApp();
     }
 
     async function enviarMensaje() {
