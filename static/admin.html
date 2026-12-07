@@ -144,8 +144,8 @@
       </div>
       <div style="display:flex; gap:10px; align-items:center;">
         <a href="/chat" target="_blank" class="btn secundario">💬 Ver Chatbot</a>
-        <a href="/comunicaciones" target="_blank" class="btn secundario">📣 Panel Comunicaciones</a>
-        <a href="/docs" target="_blank" class="btn secundario">📚 Portal Docs</a>
+        <a href="/comunicaciones-chat" target="_blank" class="btn secundario">📣 Panel Comunicaciones</a>
+        <a href="/docs-chat" target="_blank" class="btn secundario">📚 Portal Docs</a>
         <button class="btn rojo" onclick="cerrarSesion()">Cerrar Sesión</button>
       </div>
     </header>
@@ -259,9 +259,9 @@
           <p style="color:var(--sub); font-size:13px; margin-bottom:14px;">Actualiza credenciales de acceso persistidas en el servidor.</p>
           <div style="display:flex; flex-direction:column; gap:10px;">
             <select id="pwd-tipo" class="search-bar" style="margin:0;">
-              <option value="admin">Super Admin (/admin)</option>
-              <option value="administrador">Comunicaciones (/comunicaciones)</option>
-              <option value="docs">Documentación (/docs)</option>
+              <option value="admin">Super Admin (/admin-chat)</option>
+              <option value="administrador">Comunicaciones (/comunicaciones-chat)</option>
+              <option value="docs">Documentación (/docs-chat)</option>
             </select>
             <input type="password" id="pwd-actual" class="search-bar" placeholder="Contraseña actual de Super Admin" style="margin:0;">
             <input type="password" id="pwd-nueva" class="search-bar" placeholder="Nueva contraseña (mínimo 4 caracteres)" style="margin:0;">

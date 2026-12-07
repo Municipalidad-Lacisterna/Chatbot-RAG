@@ -24,7 +24,7 @@ import json
 import time
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, BackgroundTasks, UploadFile, File, Form
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, BackgroundTasks, UploadFile, File, Form, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response, HTMLResponse
 from pydantic import BaseModel
@@ -108,7 +108,7 @@ async def root():
     return {
         "message": "Chatbot API operativo",
         "health": "ok",
-        "docs": "/docs",
+        "docs": "/docs-chat",
         "api_docs": "/api/docs",
         "chat": "/chat",
     }
@@ -132,7 +132,7 @@ async def chat_ui():
     return {"error": "No se encontró static/index.html"}
 
 
-@app.get("/docs", include_in_schema=False)
+@app.get("/docs-chat", include_in_schema=False)
 async def docs_ui():
     """Sirve el portal de documentación y reportes ciudadanos."""
     html = os.path.join(_STATIC_DIR, "docs.html")
@@ -145,7 +145,12 @@ async def docs_ui():
 def query(request: QueryRequest):
     """Responde a una pregunta del usuario, con memoria por sesión."""
     # --- INTERRUPTOR MODO PILOTO ---
-    if getattr(settings, "MODO_PILOTO_WHATSAPP", False) and agentes_disponibles_ahora():
+    if (
+        settings.MODO_PILOTO_WHATSAPP
+        and settings.HABILITAR_DERIVACION_AGENTE
+        and settings.WHATSAPP_BUSINESS_URL
+        and agentes_disponibles_ahora()
+    ):
         return QueryResponse(
             answer=f"¡Hola! En este momento estamos en horario de atención con nuestros ejecutivos municipales. Por favor, comunícate directamente aquí:\n\n*Hablar por WhatsApp:* {settings.WHATSAPP_BUSINESS_URL}",
             session_id=request.session_id
@@ -195,7 +200,7 @@ def verificar_auth_paneles(credentials: HTTPBasicCredentials = Depends(security)
 # ---------------------------------------------------------------------------
 # Panel de administración / monitoreo del servidor
 # ---------------------------------------------------------------------------
-@app.get("/admin", include_in_schema=False)
+@app.get("/admin-chat", include_in_schema=False)
 async def admin_ui():
     """Sirve el panel de super administración suprema (estado del servidor e infraestructura)."""
     html = os.path.join(_STATIC_DIR, "admin.html")
@@ -204,7 +209,7 @@ async def admin_ui():
     return {"error": "No se encontró static/admin.html"}
 
 
-@app.get("/comunicaciones", include_in_schema=False)
+@app.get("/comunicaciones-chat", include_in_schema=False)
 async def comunicaciones_ui():
     """Sirve el panel de comunicaciones (gestión ciudadana y operativa)."""
     html = os.path.join(_STATIC_DIR, "comunicaciones.html")
@@ -243,51 +248,41 @@ async def admin_sync_drive(background_tasks: BackgroundTasks, clave: str = ""):
 
 
 @app.post("/admin_check_drive")
-async def admin_check_drive(clave: str = ""):
-    """Revisa qué archivos hay nuevos en Drive comparando con lo indexado."""
+def admin_check_drive(clave: str = ""):
+    """Compara el inventario público de Drive con las fuentes de ChromaDB."""
     if not _docs_valida(clave):
         raise HTTPException(status_code=403, detail="Acceso denegado")
-    
+
     script_path = os.path.join(os.path.dirname(__file__), '..', 'scripts', 'gdown_sync.sh')
-    env = os.environ.copy()
-    env["SKIP_INGESTION"] = "1"
-    env["LOG_FILE"] = "/tmp/gdown_check.log"
-    
-    # 1. Descargar archivos a data/ sin indexar
-    proc = subprocess.run(["bash", script_path], env=env, capture_output=True, text=True)
-    if proc.returncode != 0:
-        return {"error": "Falló la revisión de Drive", "detalle": proc.stderr or proc.stdout}
-    
-    # 2. Leer qué hay en data/
-    data_dir = os.path.join(os.path.dirname(__file__), '..', 'data')
-    archivos_fisicos = []
-    for root, dirs, files in os.walk(data_dir):
-        # Ignorar carpeta de staging si quedara alguna
-        if ".gdown_stage" in root: continue
-        for f in files:
-            if f.endswith(('.pdf', '.md', '.csv')):
-                ruta_relativa = os.path.relpath(os.path.join(root, f), data_dir)
-                archivos_fisicos.append(ruta_relativa)
-                
-    # 3. Leer qué hay en ChromaDB
+    env = {**os.environ, "SKIP_INGESTION": "1"}
+    try:
+        proc = subprocess.run(
+            ["bash", script_path], env=env, capture_output=True, text=True,
+            check=True, timeout=120,
+        )
+        en_drive = set(json.loads(proc.stdout))
+    except (subprocess.SubprocessError, ValueError):
+        return {"error": "Falló la revisión del inventario de Drive"}
+
     from app.database import get_collection
     try:
-        coll = get_collection()
-        docs = coll.get(include=['metadatas'])
-        archivos_indexados = set(m.get('fuente') for m in docs.get('metadatas', []) if m and 'fuente' in m)
-    except Exception as e:
-        archivos_indexados = set()
+        docs = get_collection().get(include=["metadatas"])
+        indexados = {
+            m.get("source") or m.get("fuente")
+            for m in docs["metadatas"] if m and (m.get("source") or m.get("fuente"))
+        }
+    except Exception:
+        return {"error": "No se pudo consultar el índice del chatbot"}
 
-    # 4. Comparar
-    nuevos = [f for f in archivos_fisicos if f not in archivos_indexados]
-    
+    nuevos = sorted(en_drive - indexados)
     return {
         "ok": True,
-        "en_drive": len(archivos_fisicos),
-        "ya_indexados": len(archivos_indexados),
+        "en_drive": len(en_drive),
+        "ya_indexados": len(en_drive & indexados),
         "nuevos_count": len(nuevos),
-        "nuevos": nuevos
+        "nuevos": nuevos,
     }
+
 
 @app.get("/admin_sync_status")
 async def admin_sync_status(clave: str = ""):
@@ -428,7 +423,7 @@ async def ws_vecino(session_id: str, websocket: WebSocket):
 # Registro histórico de chats y validación de claves
 # ---------------------------------------------------------------------------
 def _superadmin_valida(clave: str) -> bool:
-    """Valida la clave del Super Administrador Supremo (/admin)."""
+    """Valida la clave del Super Administrador Supremo (/admin-chat)."""
     from app import settings
     c = (clave or "").strip()
     return c in (
@@ -441,7 +436,7 @@ def _superadmin_valida(clave: str) -> bool:
 
 
 def _administrador_valida(clave: str) -> bool:
-    """Valida la clave del Administrador Municipal (/administrador)."""
+    """Valida la clave del Administrador Municipal (/comunicaciones-chat)."""
     from app import settings
     c = (clave or "").strip()
     return c in (
@@ -583,7 +578,7 @@ async def admin_chats_export(fmt: str, clave: str = ""):
 
 
 # ---------------------------------------------------------------------------
-# Aprendizaje del bot a partir de respuestas de agentes (panel /admin)
+# Aprendizaje del bot a partir de respuestas de agentes (panel /admin-chat)
 # ---------------------------------------------------------------------------
 @app.get("/admin_aprendizajes")
 async def admin_aprendizajes(clave: str = ""):
@@ -643,7 +638,7 @@ async def admin_toggle_agente_endpoint(req: ToggleAgenteRequest):
 async def admin_git_pull(background_tasks: BackgroundTasks, clave: str = ""):
     """Descarga la última versión de código desde GitHub mediante git pull y recarga el servicio."""
     if not _superadmin_valida(clave):
-        return {"ok": False, "error": "Acceso restringido: Se requiere clave del Super Administrador Supremo (/admin)"}
+        return {"ok": False, "error": "Acceso restringido: Se requiere clave del Super Administrador Supremo (/admin-chat)"}
 
     try:
         proc = subprocess.run(
@@ -683,7 +678,7 @@ async def admin_git_pull(background_tasks: BackgroundTasks, clave: str = ""):
 async def admin_reiniciar_servicio(background_tasks: BackgroundTasks, clave: str = ""):
     """Reinicia el servicio de Cisternin de forma limpia en segundo plano."""
     if not _superadmin_valida(clave):
-        return {"ok": False, "error": "Acceso restringido: Se requiere clave del Super Administrador Supremo (/admin)"}
+        return {"ok": False, "error": "Acceso restringido: Se requiere clave del Super Administrador Supremo (/admin-chat)"}
 
     def _recargar():
         time.sleep(1.0)
@@ -756,7 +751,7 @@ async def admin_cambiar_clave_endpoint(req: CambiarClaveRequest):
 async def admin_actualizar_api_endpoint(req: ActualizarApiRequest):
     """Permite actualizar la URL, token y modelo de la API de proveedores de forma segura (Exclusivo Super Admin)."""
     if not _superadmin_valida(req.clave):
-        return {"ok": False, "error": "Acceso restringido: Se requiere clave del Super Administrador Supremo (/admin)"}
+        return {"ok": False, "error": "Acceso restringido: Se requiere clave del Super Administrador Supremo (/admin-chat)"}
     
     try:
         from app import reports

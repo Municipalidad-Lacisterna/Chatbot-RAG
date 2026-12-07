@@ -19,6 +19,8 @@ Consideraciones de costo (Ver docs/consideraciones_presupuesto.md):
 import json
 import traceback
 from langchain_core.prompts import ChatPromptTemplate
+import os
+
 from langchain_core.output_parsers import StrOutputParser
 
 from app import settings
@@ -142,10 +144,17 @@ def _make_llm():
         modelo = getattr(settings, "LLM_MODEL", "gemini-3.5-flash-lite")
         if "santi" in modelo or "qwen" in modelo:
             modelo = "gemini-3.5-flash-lite"
+        base_url = os.getenv("LLM_BASE_URL", "").strip()
+        opciones = {}
+        if base_url:
+            opciones["base_url"] = base_url
+            if "transport" in ChatGoogleGenerativeAI.model_fields:
+                opciones["transport"] = "rest"
         cloud_llm = ChatGoogleGenerativeAI(
             model=modelo,
             temperature=0,
             google_api_key=api_key,
+            **opciones,
             timeout=settings.LLM_TIMEOUT,
             max_retries=settings.LLM_MAX_RETRIES,
         )
@@ -196,18 +205,18 @@ def _build_transfer_offer_message(es_fallback: bool = False) -> str:
     - es_fallback=True: Cuando el RAG no encuentra la info (ej. receta de cocina o trámite que no existe).
     - es_fallback=False: Cuando el vecino pide EXPLÍCITAMENTE "hablar con un agente".
     """
-    if not getattr(settings, "HABILITAR_DERIVACION_AGENTE", True):
+    url_wa = settings.WHATSAPP_BUSINESS_URL
+    if not settings.HABILITAR_DERIVACION_AGENTE or not url_wa:
         if es_fallback:
             return (
                 "No logré encontrar esa información en mis registros o tu consulta sale de mi conocimiento municipal. "
-                "Por favor, revisa directamente en el portal municipal www.cisterna.cl o acércate a los mesones de atención."
+                "Si necesitas confirmarlo, puedes consultar en los mesones de atención municipal."
             )
         return (
             "La atención directa con agentes municipales se encuentra desactivada temporalmente. "
             "Por favor escribe tu consulta directamente aquí y te ayudaré con la información disponible."
         )
 
-    url_wa = getattr(settings, "WHATSAPP_BUSINESS_URL", "https://wa.me/56912345678")
     if es_fallback:
         return (
             f"No logré encontrar esa información en mis registros o tu consulta sale de mi conocimiento municipal. "
@@ -262,13 +271,9 @@ def _build_llm_error_message(exc: Exception) -> str:
         f"[rag] ERROR DEL LLM ({causa}) -> degradando a humano: "
         f"{type(exc).__name__}: {exc}"
     )
-    url_wa = getattr(settings, "WHATSAPP_BUSINESS_URL", "https://wa.me/56912345678")
     return (
-        "Disculpa la molestia, en este momento no puedo darte una respuesta: "
-        "mi sistema está momentáneamente ocupado. No quiero inventarte algo que "
-        "no sé, así que lo mejor es que te atienda un funcionario a través de "
-        f"nuestro WhatsApp oficial:\n\n{url_wa}\n\n"
-        "¿Deseas que te transfiera a WhatsApp ahora?\n[[TRANSFERIR]]"
+        "En este momento no puedo responder. Intenta nuevamente en unos minutos."
+        "\n\n" + _build_transfer_offer_message()
     )
 
 
@@ -287,12 +292,9 @@ def build_internal_error_message(exc: Exception) -> str:
         f"{type(exc).__name__}: {exc}"
     )
     traceback.print_exc()
-    url_wa = getattr(settings, "WHATSAPP_BUSINESS_URL", "https://wa.me/56912345678")
     return (
-        "Disculpa la molestia, tuve un problema técnico al atender tu consulta. "
-        "No quiero inventarte algo que no sé, así que lo mejor es que te atienda "
-        f"un funcionario a través de nuestro WhatsApp oficial:\n\n{url_wa}\n\n"
-        "¿Deseas que te transfiera a WhatsApp ahora?\n[[TRANSFERIR]]"
+        "Tuve un problema técnico al atender tu consulta. Intenta nuevamente en unos minutos."
+        "\n\n" + _build_transfer_offer_message()
     )
 
 
@@ -758,12 +760,8 @@ def query_chatbot(question: str, session_id: str = None) -> str:
     if not encontrado or not respuesta_texto.strip():
         chat_memory.registrar_pregunta_sin_respuesta(session_id, mensaje_usuario)
         respuesta_texto = _build_transfer_offer_message(es_fallback=True)
-    elif "[[TRANSFERIR]]" not in respuesta_texto and _es_respuesta_transferencia(respuesta_texto):
-        # El modelo expresó que transferirá, pero sin token. Conservamos su
-        # texto (es válido) y le agregamos el token al final para que el
-        # frontend muestre el botón "Sí, transfíerame".
-        _tf = respuesta_texto.rstrip()
-        respuesta_texto = _tf + ("\n" if not _tf.endswith("\n") else "") + "[[TRANSFERIR]]"
+    elif "[[TRANSFERIR]]" in respuesta_texto or _es_respuesta_transferencia(respuesta_texto):
+        respuesta_texto = _build_transfer_offer_message()
 
     # 5. Persistir la interacción en la memoria
     chat_memory.add_message(session_id, "user", mensaje_usuario)

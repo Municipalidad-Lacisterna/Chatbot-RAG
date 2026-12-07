@@ -111,8 +111,8 @@
  </div>
  <div class="nav-links">
  <a href="/chat" target="_blank"> Ver Chatbot</a>
- <a href="/administrador">️ Administrador Municipal</a>
- <a href="/admin"> Super Admin</a>
+ <a href="/comunicaciones-chat">Comunicaciones</a>
+ <a href="/admin-chat"> Super Admin</a>
  <button class="btn" style="background:#e5534b; padding:6px 12px; color:#fff;" onclick="cerrarSesion()">Cerrar sesión</button>
  </div>
  </header>
@@ -171,7 +171,8 @@
  <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
  <a class="btn" style="background:#1a73e8;" href="https://drive.google.com/drive/folders/16paTbHeCuQw9YWH-ldniMJbxzuQvjBLD" target="_blank"> Abrir Carpeta en Google Drive</a>
  <button class="btn verde" onclick="sincronizarDriveAhora()" id="btn-sync-drive"> Sincronizar desde Drive Ahora</button>
- <span id="sync-drive-status" style="font-size:12px; color:var(--sub);"></span>
+ <button class="btn" onclick="revisarDrive()" id="btn-check-drive">Revisar Drive</button>
+ <span role="status" id="sync-drive-status" style="white-space:pre-line; font-size:12px; color:var(--sub);"></span>
  </div>
  </div>
 
@@ -456,6 +457,24 @@
  });
  }
 
+ async function revisarDrive() {
+ const btn = document.getElementById("btn-check-drive");
+ const st = document.getElementById("sync-drive-status");
+ btn.disabled = true;
+ st.innerText = "Comparando Drive con el índice…";
+ try {
+ const r = await fetch("/admin_check_drive?clave=" + encodeURIComponent(claveActual), { method: "POST" });
+ const data = await r.json();
+ if (!r.ok || !data.ok) throw new Error(data.error || data.detail || "No se pudo revisar Drive.");
+ st.innerText = `${data.ya_indexados} de ${data.en_drive} archivos en el índice. Pendientes por nombre: ${data.nuevos_count}.`;
+ if (data.nuevos.length) st.innerText += "\n" + data.nuevos.join("\n");
+ } catch (err) {
+ st.innerText = err.message;
+ } finally {
+ btn.disabled = false;
+ }
+ }
+
  function sincronizarDriveAhora() {
  const btn = document.getElementById("btn-sync-drive");
  const st = document.getElementById("sync-drive-status");
@@ -464,20 +483,17 @@
  st.innerText = " Descargando e indexando documentos de Drive...";
 
  fetch("/admin_sync_drive?clave=" + encodeURIComponent(claveActual), { method: "POST" })
- .then(r => r.json())
- .then(data => {
- st.innerText = " " + (data.status || "Sincronización iniciada en segundo plano.");
- setTimeout(() => {
+ .then(async r => {
+ const data = await r.json();
+ if (!r.ok || !data.status) throw new Error(data.detail || "No se pudo iniciar la sincronización.");
+ st.innerText = data.status;
  btn.disabled = false;
- btn.innerText = " Sincronizar desde Drive Ahora";
- st.innerText = "Sincronización completada.";
- cargarDatos();
- }, 4000);
+ btn.innerText = "Sincronizar desde Drive Ahora";
  })
  .catch(err => {
  btn.disabled = false;
  btn.innerText = " Sincronizar desde Drive Ahora";
- st.innerText = "️ Error al conectar con el servidor.";
+ st.innerText = err.message || "Error al conectar con el servidor.";
  });
  }
 
